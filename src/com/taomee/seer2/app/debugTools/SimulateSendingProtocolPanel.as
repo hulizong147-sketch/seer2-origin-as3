@@ -10,8 +10,8 @@ import com.taomee.seer2.app.net.Connection;
 import com.taomee.seer2.app.net.ErrorMap;
 import com.taomee.seer2.app.popup.AlertManager;
 import com.taomee.seer2.app.shopManager.ShopManager;
-import com.taomee.seer2.app.swap.SwapManager;
 import com.taomee.seer2.app.swap.info.SwapInfo;
+import com.taomee.seer2.app.swap.special.SpecialInfo;
 import com.taomee.seer2.core.map.grids.HashMap;
 import com.taomee.seer2.core.net.LittleEndianByteArray;
 import com.taomee.seer2.core.net.MessageEvent;
@@ -26,6 +26,8 @@ import flash.events.MouseEvent;
 import flash.text.TextField;
 import flash.utils.ByteArray;
 import flash.utils.IDataInput;
+import flash.utils.clearTimeout;
+import flash.utils.setTimeout;
 
 import seer2.next.entry.DynSwitch;
 
@@ -73,6 +75,10 @@ public class SimulateSendingProtocolPanel extends Sprite {
     private var _swapBatchOk:uint = 0;
 
     private var _swapBatchGot:Object;
+
+    private var _swapBatchSeq:int = 0;
+
+    private var _swapBatchTimerId:uint = 0;
 
     public function SimulateSendingProtocolPanel(param1:InterClass) {
         super();
@@ -398,6 +404,217 @@ public class SimulateSendingProtocolPanel extends Sprite {
         Connection.removeErrorHandler(this._curCommand, this.errorMsgHandler);
         this.appendMsgText("\n" + this._curCommand.toString() + ":失败");
         this.appendMsgText("\n\t" + ErrorMap.findErrorMessage(param1.message.statusCode));
+    }
+
+    private function initSpecialCommand():void {
+        this._specialCmdMap = new HashMap();
+        this._specialCmdMap.put(CommandSet.FIGHT_START_WILD_1500, {"handler": this.fightWithWildHandler});
+        this._specialCmdMap.put(CommandSet.MI_BUY_ITEM_1224, {"handler": this.buyItemHandler});
+        this._specialCmdMap.put(CommandSet.FIGHT_NPC_1511, {"handler": this.fightWithNPCdHandler});
+        this._specialCmdMap.put(CommandSet.ITEM_EXCHANGE_1055, {"handler": this.swapItemHandler});
+    }
+
+    private function fightWithWildHandler(param1:String):void {
+        if (isNaN(Number(param1))) {
+            this._errorVector.push("错误：战斗id非法");
+        } else {
+            FightManager.startFightWithWild(uint(param1));
+        }
+    }
+
+    private function buyItemHandler(param1:String):void {
+        var _loc2_:uint = 0;
+        var _loc3_:BuyPropInfo = new BuyPropInfo();
+        var _loc4_:Array;
+        if ((_loc4_ = param1.split(",")).length <= 0) {
+            this._errorVector.push("参数错误：购买ID缺失。");
+            return;
+        }
+        if (isNaN(_loc4_[0])) {
+            this._errorVector.push("参数错误：购买ID非法。");
+            return;
+        }
+        _loc2_ = uint(_loc4_[0]);
+        _loc3_.itemId = _loc2_;
+        if (isNaN(Number(_loc4_[1])) == false) {
+            _loc3_.buyNum = uint(_loc4_[1]);
+        }
+        if (_loc2_ <= 500500 || _loc2_ > 800000) {
+            ShopManager.buyBagItem(_loc3_);
+        } else {
+            ShopManager.buyVirtualItem(_loc3_);
+        }
+    }
+
+    private function fightWithNPCdHandler(param1:String):void {
+        if (isNaN(Number(param1))) {
+            this._errorVector.push("错误：战斗id非法");
+        } else {
+            FightManager.startFightWithNPC(uint(param1));
+        }
+    }
+
+    private function swapItemHandler(param1:String):void {
+        var _loc2_:String = param1.replace(/\s+/g, "");
+        if (_loc2_ == "") {
+            this._errorVector.push("参数错误：兑换ID缺失");
+            return;
+        }
+        var _loc3_:int = _loc2_.indexOf("*");
+        var _loc4_:uint = 1;
+        if (_loc3_ != -1) {
+            if (isNaN(Number(_loc2_.substring(_loc3_ + 1)))) {
+                this._errorVector.push("参数错误：次数非法");
+                return;
+            }
+            _loc4_ = uint(_loc2_.substring(_loc3_ + 1));
+            _loc2_ = _loc2_.substring(0, _loc3_);
+        }
+        var _loc5_:Array = _loc2_.split(",");
+        if (_loc5_.length <= 0 || _loc5_[0] == "" || isNaN(Number(_loc5_[0]))) {
+            this._errorVector.push("参数错误：兑换ID非法");
+            return;
+        }
+        var _loc6_:uint = uint(_loc5_[0]);
+        var _loc7_:uint = 1;
+        if (_loc5_.length > 1 && _loc5_[1] != "") {
+            if (isNaN(Number(_loc5_[1]))) {
+                this._errorVector.push("参数错误：每次数量非法");
+                return;
+            }
+            _loc7_ = uint(_loc5_[1]);
+        }
+        if (_loc5_.length > 2 && _loc5_[2] != "") {
+            if (isNaN(Number(_loc5_[2]))) {
+                this._errorVector.push("参数错误：次数非法");
+                return;
+            }
+            _loc4_ = uint(_loc5_[2]);
+        }
+        if (_loc7_ < 1) {
+            _loc7_ = 1;
+        }
+        if (_loc4_ < 1) {
+            _loc4_ = 1;
+        }
+        if (_loc6_ == 4309 || _loc6_ == 3547 || _loc6_ == 3596 || _loc6_ == 3633 || _loc6_ == 3800 || _loc6_ == 3827 || _loc6_ == 3923 || _loc6_ == 4650 || _loc6_ == 4301) {
+            this._errorVector.push("三思而后行");
+            AlertManager.showAlert("已经领取过");
+            return;
+        }
+        if (this._swapBatchRunning) {
+            this.abortSwapBatch();
+            return;
+        }
+        this._swapBatchRunning = true;
+        this._swapBatchSeq++;
+        this._swapBatchIndex = _loc6_;
+        this._swapBatchNum = _loc7_;
+        this._swapBatchTotal = _loc4_;
+        this._swapBatchDone = 0;
+        this._swapBatchOk = 0;
+        this._swapBatchGot = {};
+        this.appendMsgText("\n开始批量兑换：ID=" + this._swapBatchIndex + "，每次" + this._swapBatchNum + "份，共" + this._swapBatchTotal + "次\n");
+        this.sendSwapBatchRequest();
+    }
+
+    private function abortSwapBatch():void {
+        this._swapBatchSeq++;
+        this.clearSwapBatchWait();
+        this._swapBatchRunning = false;
+        this.appendMsgText("\n已中止上一轮批量兑换（成功" + this._swapBatchOk + "/" + this._swapBatchTotal + "次），再点一次发送可重新开始\n");
+    }
+
+    private function sendSwapBatchRequest():void {
+        if (this._swapBatchRunning == false || this._swapBatchDone >= this._swapBatchTotal) {
+            return;
+        }
+        this._swapBatchSeq++;
+        var _loc1_:int = this._swapBatchSeq;
+        Connection.addCommandListener(CommandSet.ITEM_EXCHANGE_1055, this.onSwapBatchResponse);
+        Connection.addErrorHandler(CommandSet.ITEM_EXCHANGE_1055, this.onSwapBatchError);
+        this._swapBatchTimerId = setTimeout(this.onSwapBatchTimeout, 8000, _loc1_);
+        if (this._swapBatchDone == 0) {
+            this.appendMsgText("已发送第1次请求（index=" + this._swapBatchIndex + "，num=" + this._swapBatchNum + "），等待回包...\n");
+        }
+        Connection.send(CommandSet.ITEM_EXCHANGE_1055, this._swapBatchIndex, this._swapBatchNum, new SpecialInfo(0).data);
+    }
+
+    private function clearSwapBatchWait():void {
+        Connection.removeCommandListener(CommandSet.ITEM_EXCHANGE_1055, this.onSwapBatchResponse);
+        Connection.removeErrorHandler(CommandSet.ITEM_EXCHANGE_1055, this.onSwapBatchError);
+        if (this._swapBatchTimerId != 0) {
+            clearTimeout(this._swapBatchTimerId);
+            this._swapBatchTimerId = 0;
+        }
+    }
+
+    private function onSwapBatchResponse(param1:MessageEvent):void {
+        var _loc2_:SwapInfo = null;
+        var _loc3_:int = 0;
+        var _loc4_:uint = 0;
+        var _loc5_:uint = 0;
+        if (this._swapBatchRunning == false) {
+            return;
+        }
+        this.clearSwapBatchWait();
+        try {
+            _loc2_ = new SwapInfo(param1.message.getRawData(), false);
+        } catch (e:Error) {
+            this.finishSwapBatch("回包解析异常：" + e.message);
+            return;
+        }
+        this._swapBatchDone++;
+        this._swapBatchOk++;
+        if (_loc2_.addSwapIdList) {
+            _loc3_ = 0;
+            while (_loc3_ < _loc2_.addSwapIdList.length) {
+                _loc4_ = _loc2_.addSwapIdList[_loc3_];
+                _loc5_ = _loc2_.addSwapIdCountList[_loc3_];
+                if (_loc4_ != 1) {
+                    this._swapBatchGot[_loc4_] = (this._swapBatchGot[_loc4_] || 0) + _loc5_;
+                }
+                _loc3_++;
+            }
+        }
+        if (this._swapBatchDone < this._swapBatchTotal) {
+            if (this._swapBatchDone % 10 == 0) {
+                this.appendMsgText("已兑换 " + this._swapBatchDone + "/" + this._swapBatchTotal + "\n");
+            }
+            this.sendSwapBatchRequest();
+        } else {
+            this.finishSwapBatch("批量兑换完成");
+        }
+    }
+
+    private function onSwapBatchError(param1:MessageEvent):void {
+        if (this._swapBatchRunning == false) {
+            return;
+        }
+        this.clearSwapBatchWait();
+        this.finishSwapBatch("第" + (this._swapBatchDone + 1) + "次兑换失败：" + ErrorMap.findErrorMessage(param1.message.statusCode));
+    }
+
+    private function onSwapBatchTimeout(param1:int):void {
+        if (this._swapBatchRunning == false || param1 != this._swapBatchSeq) {
+            return;
+        }
+        this.clearSwapBatchWait();
+        this.finishSwapBatch("等待回包超时（8秒），已停止");
+    }
+
+    private function finishSwapBatch(param1:String):void {
+        var _loc2_:String = null;
+        this.clearSwapBatchWait();
+        this._swapBatchSeq++;
+        this._swapBatchRunning = false;
+        this.appendMsgText("\n" + param1 + "：成功" + this._swapBatchOk + "/" + this._swapBatchTotal + "次\n");
+        if (this._swapBatchGot) {
+            for (_loc2_ in this._swapBatchGot) {
+                this.appendMsgText(ItemConfig.getItemName(uint(_loc2_)) + " x" + this._swapBatchGot[_loc2_] + "\n");
+            }
+        }
+        this._swapBatchGot = null;
     }
 
     private function initSpecialCommand():void {
