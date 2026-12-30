@@ -617,6 +617,7 @@ public class SimulateSendingProtocolPanel extends Sprite {
         this._swapBatchGot = null;
     }
 }
+}
 
 class InterClass {
 
